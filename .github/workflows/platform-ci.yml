@@ -1,0 +1,33 @@
+name: Core Platform Validation CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate-platform:
+    name: Validate Docker Compose, Caddyfile & SQL
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml with .env.example
+        run: |
+          cp .env.example .env
+          docker compose --profile infra --profile core --profile commerce --profile ai --profile control-plane --profile ops config -q
+          echo "docker-compose.yml is valid!"
+
+      - name: Validate Caddyfile syntax
+        run: |
+          docker run --rm -v "${PWD}/gateway/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.8-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          echo "Caddyfile is valid!"
+
+      - name: Verify init-schemas.sql is non-empty
+        run: |
+          test -s scripts/init-schemas.sql
+          grep -q "CREATE SCHEMA IF NOT EXISTS svc_control_plane" scripts/init-schemas.sql
+          echo "init-schemas.sql verified!"
