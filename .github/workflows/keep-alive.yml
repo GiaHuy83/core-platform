@@ -47,14 +47,8 @@ jobs:
         run: |
           set -u
 
-          # Danh sách mặc định nếu chưa cấu hình biến KEEP_ALIVE_URLS
-          DEFAULT_URLS=$(cat <<'EOF'
-          https://payment-gateway-wrapper-pdtc.onrender.com/health
-          https://notification-service-7m6x.onrender.com/health
-          EOF
-          )
-
-          RAW_URLS="${CONFIGURED_URLS:-$DEFAULT_URLS}"
+          # Danh sách URL đọc từ repo variable KEEP_ALIVE_URLS (không hardcode URL production trong repo public)
+          RAW_URLS="${CONFIGURED_URLS:-}"
           if [ -n "${EXTRA_URLS:-}" ]; then
             RAW_URLS="${RAW_URLS}"$'\n'"${EXTRA_URLS}"
           fi
