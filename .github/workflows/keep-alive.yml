@@ -1,0 +1,119 @@
+name: Keep-Alive Render Services
+
+on:
+  schedule:
+    # Chạy mỗi 10 phút trong khung 08:00 - 22:59 giờ Việt Nam (01:00 - 15:59 UTC)
+    # Giúp tiết kiệm quota 750 giờ/tháng của Render Free và phút chạy GitHub Actions
+    - cron: '*/10 1-15 * * *'
+  workflow_dispatch:
+    inputs:
+      force_ping:
+        description: 'Ping ngay lập tức (bỏ qua công tắc KEEP_ALIVE_ENABLED)'
+        type: boolean
+        default: true
+      extra_urls:
+        description: 'URL bổ sung (tùy chọn, cách nhau bằng dấu phẩy)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-keep-alive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    name: Ping Render Health Endpoints
+    runs-on: ubuntu-latest
+    # Công tắc bật/tắt tự động:
+    # - Khi chạy theo lịch (schedule): CHỈ chạy nếu repo variable KEEP_ALIVE_ENABLED == 'true'
+    # - Khi bấm tay (workflow_dispatch): chạy nếu force_ping == true hoặc KEEP_ALIVE_ENABLED == 'true'
+    if: >-
+      (github.event_name == 'schedule' && vars.KEEP_ALIVE_ENABLED == 'true') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.force_ping == true || vars.KEEP_ALIVE_ENABLED == 'true'))
+    timeout-minutes: 3
+
+    steps:
+      - name: Ping all configured Render services in parallel
+        env:
+          # Danh sách URL lưu trong Settings -> Secrets and variables -> Actions -> Variables -> KEEP_ALIVE_URLS
+          # (mỗi URL 1 dòng hoặc phân tách bằng dấu phẩy)
+          CONFIGURED_URLS: ${{ vars.KEEP_ALIVE_URLS }}
+          EXTRA_URLS: ${{ inputs.extra_urls }}
+        shell: bash
+        run: |
+          set -u
+
+          # Danh sách mặc định nếu chưa cấu hình biến KEEP_ALIVE_URLS
+          DEFAULT_URLS=$(cat <<'EOF'
+          https://payment-gateway-wrapper-pdtc.onrender.com/health
+          https://notification-service-7m6x.onrender.com/health
+          EOF
+          )
+
+          RAW_URLS="${CONFIGURED_URLS:-$DEFAULT_URLS}"
+          if [ -n "${EXTRA_URLS:-}" ]; then
+            RAW_URLS="${RAW_URLS}"$'\n'"${EXTRA_URLS}"
+          fi
+
+          # Chuẩn hóa danh sách URL (hỗ trợ cả dấu phẩy và xuống dòng, bỏ dòng trống và comment #)
+          mapfile -t URLS < <(
+            printf '%s\n' "$RAW_URLS" \
+              | tr ',' '\n' \
+              | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
+              | grep -v '^$' \
+              | grep -v '^#' \
+              | awk '!seen[$0]++'
+          )
+
+          if [ "${#URLS[@]}" -eq 0 ]; then
+            echo "Không có URL nào để ping."
+            exit 0
+          fi
+
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          ping_one() {
+            local idx="$1"
+            local url="$2"
+            local result
+            result=$(curl -sS -o /dev/null -L --max-time 30 -w '%{http_code} %{time_total}' "$url" 2>&1 || echo "000 30.000")
+            local code time_s status
+            code=$(echo "$result" | awk '{print $1}')
+            time_s=$(echo "$result" | awk '{print $2}')
+
+            if [[ "$code" =~ ^2[0-9][0-9]$ ]]; then
+              status="🟢 UP"
+            elif [[ "$code" == "000" ]]; then
+              status="🟡 TIMEOUT / WAKING"
+            else
+              status="🔴 HTTP ${code}"
+            fi
+
+            printf '%s|%s|%s|%ss\n' "$url" "$status" "$code" "$time_s" > "${TMP_DIR}/${idx}.out"
+          }
+
+          # Chạy ping song song tất cả service
+          for i in "${!URLS[@]}"; do
+            ping_one "$i" "${URLS[$i]}" &
+          done
+          wait
+
+          # In log & tạo bảng summary trên giao diện GitHub Actions
+          {
+            echo "### Render Keep-Alive Summary"
+            echo ""
+            echo "| Service URL | Status | HTTP | Latency |"
+            echo "| :--- | :---: | :---: | :---: |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "=== Render Keep-Alive Results ==="
+          for i in "${!URLS[@]}"; do
+            IFS='|' read -r url status code latency < "${TMP_DIR}/${i}.out"
+            echo "[$status] $url (HTTP $code, $latency)"
+            echo "| \`$url\` | $status | \`$code\` | $latency |" >> "$GITHUB_STEP_SUMMARY"
+          done
