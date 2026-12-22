@@ -1,0 +1,321 @@
+# ============================================================================
+# Core Platform — Modular Docker Compose Orchestrator (Cloud DB & Redis)
+# ============================================================================
+# Managed Infrastructure Override:
+#   - NO local PostgreSQL or Redis containers.
+#   - All services connect to external Supabase PostgreSQL (isolated schemas)
+#     and Upstash Redis (TLS rediss:// with mandatory REDIS_KEY_PREFIX).
+#
+# Profiles:
+#   infra         : gateway (Caddy), meilisearch
+#   core          : auth-service, notification-service, file-service
+#   commerce      : payment-service, meilisearch
+#   ai            : ai-chatbot-service (rag-service)
+#   control-plane : control-plane (Mini-Firebase Admin & Provisioner)
+#   ops           : dozzle (logs), uptime-kuma (monitoring)
+# ============================================================================
+
+networks:
+  platform-net:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  meili_data:
+  uptime_kuma_data:
+
+services:
+  # --------------------------------------------------------------------------
+  # API Gateway (Single Public Entry Point)
+  # --------------------------------------------------------------------------
+  gateway:
+    image: caddy:2.8-alpine
+    container_name: platform-gateway
+    restart: unless-stopped
+    profiles: ["infra", "core", "commerce", "ai", "control-plane"]
+    ports:
+      - "${GATEWAY_HTTP_PORT:-8080}:80"
+      - "${GATEWAY_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # --------------------------------------------------------------------------
+  # Search Engine (Meilisearch)
+  # --------------------------------------------------------------------------
+  meilisearch:
+    image: getmeili/meilisearch:v1.11
+    container_name: platform-meilisearch
+    restart: unless-stopped
+    profiles: ["infra", "commerce"]
+    environment:
+      MEILI_ENV: ${MEILI_ENV:-production}
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meili_data:/meili_data
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7700/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # --------------------------------------------------------------------------
+  # Core Profile: Auth, Notification, File Services
+  # --------------------------------------------------------------------------
+  auth-service:
+    build:
+      context: ../../Auth App
+      dockerfile: Dockerfile
+    container_name: platform-auth
+    restart: unless-stopped
+    profiles: ["core"]
+    environment:
+      PORT: "10000"
+      LOG_FORMAT: json
+      DATABASE_URL: ${AUTH_DATABASE_URL}
+      DIRECT_URL: ${AUTH_DIRECT_URL}
+      DB_SCHEMA: ${AUTH_DB_SCHEMA:-public}
+      REDIS_URL: ${UPSTASH_REDIS_URL}
+      REDIS_KEY_PREFIX: ${AUTH_REDIS_PREFIX:-auth:}
+      ADMIN_TOKEN: ${AUTH_ADMIN_TOKEN}
+      INTERNAL_ADMIN_SECRET: ${INTERNAL_ADMIN_SECRET}
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:10000/healthz/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  notification-service:
+    build:
+      context: ../notification-service
+      dockerfile: Dockerfile
+    container_name: platform-notification
+    restart: unless-stopped
+    profiles: ["core"]
+    environment:
+      PORT: "8081"
+      APP_URL: ${PUBLIC_GATEWAY_URL}/api/notifications
+      LOG_FORMAT: json
+      API_KEYS: ${NOTIFICATION_API_KEY}
+      DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
+      DIRECT_URL: ${NOTIFICATION_DIRECT_URL}
+      DB_SCHEMA: ${NOTIFICATION_DB_SCHEMA:-notifications}
+      DB_AUTO_MIGRATE: "true"
+      UPSTASH_REDIS_URL: ${UPSTASH_REDIS_URL}
+      REDIS_KEY_PREFIX: ${NOTIFICATION_REDIS_PREFIX:-notif:}
+      INTERNAL_ADMIN_SECRET: ${INTERNAL_ADMIN_SECRET}
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  file-service:
+    build:
+      context: ../file-service
+      dockerfile: Dockerfile
+    container_name: platform-file
+    restart: unless-stopped
+    profiles: ["core"]
+    environment:
+      PORT: "8082"
+      APP_URL: ${PUBLIC_GATEWAY_URL}/api/files
+      LOG_FORMAT: json
+      API_KEYS: ${FILE_API_KEY}
+      DATABASE_URL: ${FILE_DATABASE_URL}
+      DIRECT_URL: ${FILE_DIRECT_URL}
+      DB_SCHEMA: ${FILE_DB_SCHEMA:-files}
+      DB_AUTO_MIGRATE: "true"
+      DEFAULT_STORAGE_PROVIDER: ${DEFAULT_STORAGE_PROVIDER:-supabase}
+      UPSTASH_REDIS_URL: ${UPSTASH_REDIS_URL}
+      REDIS_KEY_PREFIX: ${FILE_REDIS_PREFIX:-file:}
+      INTERNAL_ADMIN_SECRET: ${INTERNAL_ADMIN_SECRET}
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  # --------------------------------------------------------------------------
+  # Commerce Profile: Payment Gateway
+  # --------------------------------------------------------------------------
+  payment-service:
+    build:
+      context: ../payment-gateway
+      dockerfile: Dockerfile
+    container_name: platform-payment
+    restart: unless-stopped
+    profiles: ["commerce"]
+    environment:
+      PORT: "8080"
+      APP_URL: ${PUBLIC_GATEWAY_URL}/api/payments
+      CALLBACK_BASE_URL: ${PUBLIC_GATEWAY_URL}/api/payments
+      LOG_FORMAT: json
+      API_KEYS: ${PAYMENT_API_KEY}
+      WEBHOOK_SIGNING_SECRET: ${PAYMENT_WEBHOOK_SIGNING_SECRET}
+      DATABASE_URL: ${PAYMENT_DATABASE_URL}
+      DIRECT_URL: ${PAYMENT_DIRECT_URL}
+      DB_SCHEMA: ${PAYMENT_DB_SCHEMA:-payments}
+      DB_AUTO_MIGRATE: "true"
+      UPSTASH_REDIS_URL: ${UPSTASH_REDIS_URL}
+      REDIS_KEY_PREFIX: ${PAYMENT_REDIS_PREFIX:-payment:}
+      INTERNAL_ADMIN_SECRET: ${INTERNAL_ADMIN_SECRET}
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  # --------------------------------------------------------------------------
+  # AI Profile: Multi-AI RAG Chatbot Service
+  # --------------------------------------------------------------------------
+  ai-chatbot-service:
+    build:
+      context: ../rag-service
+      dockerfile: Dockerfile
+    container_name: platform-rag
+    restart: unless-stopped
+    profiles: ["ai"]
+    environment:
+      PORT: "8083"
+      APP_URL: ${PUBLIC_GATEWAY_URL}/api/chat
+      LOG_FORMAT: json
+      API_KEYS: ${CHATBOT_API_KEY}
+      DATABASE_URL: ${CHATBOT_DATABASE_URL}
+      DIRECT_URL: ${CHATBOT_DIRECT_URL}
+      DB_SCHEMA: ${CHATBOT_DB_SCHEMA:-rag}
+      DB_AUTO_MIGRATE: "true"
+      UPSTASH_REDIS_URL: ${UPSTASH_REDIS_URL}
+      REDIS_KEY_PREFIX: ${CHATBOT_REDIS_PREFIX:-rag:}
+      INTERNAL_ADMIN_SECRET: ${INTERNAL_ADMIN_SECRET}
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8083/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  # --------------------------------------------------------------------------
+  # Control Plane Profile: Mini-Firebase Multi-Tenant Orchestrator & UI
+  # --------------------------------------------------------------------------
+  control-plane:
+    build:
+      context: ../control-plane
+      dockerfile: Dockerfile
+    container_name: platform-control-plane
+    restart: unless-stopped
+    profiles: ["control-plane"]
+    environment:
+      PORT: "8090"
+      APP_URL: ${PUBLIC_GATEWAY_URL}/api/control-plane
+      LOG_FORMAT: json
+      ADMIN_TOKEN: ${CONTROL_PLANE_ADMIN_TOKEN}
+      INTERNAL_ADMIN_SECRET: ${INTERNAL_ADMIN_SECRET}
+      ENCRYPTION_KEY: ${CONTROL_PLANE_ENCRYPTION_KEY}
+      DATABASE_URL: ${CONTROL_PLANE_DATABASE_URL}
+      DIRECT_URL: ${CONTROL_PLANE_DIRECT_URL}
+      DB_SCHEMA: ${CONTROL_PLANE_DB_SCHEMA:-svc_control_plane}
+      DB_AUTO_MIGRATE: "true"
+      UPSTASH_REDIS_URL: ${UPSTASH_REDIS_URL}
+      REDIS_KEY_PREFIX: ${CONTROL_PLANE_REDIS_PREFIX:-cp:}
+      SVC_AUTH_URL: http://auth-service:10000
+      SVC_PAYMENT_URL: http://payment-service:8080
+      SVC_NOTIFICATION_URL: http://notification-service:8081
+      SVC_FILE_URL: http://file-service:8082
+      SVC_CHATBOT_URL: http://ai-chatbot-service:8083
+      SVC_SEARCH_URL: http://meilisearch:7700
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  # --------------------------------------------------------------------------
+  # Ops Profile: Lightweight Real-Time Logs & Uptime Monitoring
+  # --------------------------------------------------------------------------
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: platform-dozzle
+    restart: unless-stopped
+    profiles: ["ops"]
+    ports:
+      - "${DOZZLE_PORT:-9999}:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: platform-uptime-kuma
+    restart: unless-stopped
+    profiles: ["ops"]
+    ports:
+      - "${UPTIME_KUMA_PORT:-3001}:3001"
+    volumes:
+      - uptime_kuma_data:/app/data
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 256M

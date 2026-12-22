@@ -1,0 +1,64 @@
+# ============================================================================
+# Core Platform — Caddy API Gateway (Single Entry Point)
+# ============================================================================
+:80 {
+	# Global Security Headers & CORS
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+		Access-Control-Allow-Origin "*"
+		Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+		Access-Control-Allow-Headers "Authorization, Content-Type, X-API-Key, Idempotency-Key, X-Admin-Token"
+	}
+
+	@options method OPTIONS
+	respond @options 204
+
+	# Gateway Health Endpoint
+	handle /health {
+		header Content-Type application/json
+		respond `{"status":"ok","gateway":"caddy","routes":["/api/auth","/api/payments","/api/notifications","/api/files","/api/chat","/api/search","/api/control-plane"]}` 200
+	}
+
+	# 1. Auth Service
+	handle_path /api/auth/* {
+		reverse_proxy auth-service:10000
+	}
+
+	# 2. Payment Gateway Service
+	handle_path /api/payments/* {
+		reverse_proxy payment-service:8080
+	}
+
+	# 3. Notification Service
+	handle_path /api/notifications/* {
+		reverse_proxy notification-service:8081
+	}
+
+	# 4. File & Media Service
+	handle_path /api/files/* {
+		reverse_proxy file-service:8082
+	}
+
+	# 5. AI RAG Chatbot Service
+	handle_path /api/chat/* {
+		reverse_proxy ai-chatbot-service:8083
+	}
+
+	# 6. Search Engine (Meilisearch)
+	handle_path /api/search/* {
+		reverse_proxy meilisearch:7700
+	}
+
+	# 7. Control Plane ("Mini-Firebase" Admin & Provisioner)
+	handle_path /api/control-plane/* {
+		reverse_proxy control-plane:8090
+	}
+
+	# Default root redirects to Control Plane Console
+	handle / {
+		redir /api/control-plane/console 302
+	}
+}
