@@ -20,6 +20,9 @@ services:
   ai-chatbot-service:
     ports:
       - "8083:8083"
+  geo-service:
+    ports:
+      - "8084:8084"
   control-plane:
     ports:
       - "8090:8090"

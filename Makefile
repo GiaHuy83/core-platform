@@ -26,7 +26,7 @@ init-schemas:
 
 health:
 	@echo "Checking Gateway & Microservice Health..."
-	@for path in /health /api/auth/healthz/ready /api/payments/health /api/notifications/health /api/files/health /api/chat/health /api/search/health /api/control-plane/health; do \
+	@for path in /health /api/auth/healthz/ready /api/payments/health /api/notifications/health /api/files/health /api/chat/health /api/search/health /api/geo/health /api/control-plane/health; do \
 		code=$$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:$${GATEWAY_HTTP_PORT:-8080}$$path"); \
 		printf "  %-32s -> HTTP %s\n" "$$path" "$$code"; \
 	done

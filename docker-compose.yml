@@ -175,8 +175,37 @@ services:
       retries: 3
 
   # --------------------------------------------------------------------------
-  # Commerce Profile: Payment Gateway
+  # Commerce / Geo Profile: Payment Gateway & Geo/OSRM Routing Service
   # --------------------------------------------------------------------------
+  geo-service:
+    build:
+      context: ../geo-service
+      dockerfile: Dockerfile
+    container_name: platform-geo
+    restart: unless-stopped
+    profiles: ["commerce", "geo"]
+    environment:
+      PORT: "8084"
+      APP_URL: ${PUBLIC_GATEWAY_URL}/api/geo
+      LOG_FORMAT: json
+      API_KEYS: ${GEO_API_KEY}
+      OSRM_BASE_URL: ${OSRM_BASE_URL:-https://router.project-osrm.org}
+      OSRM_API_KEY: ${OSRM_API_KEY:-}
+      OSRM_TIMEOUT_MS: ${OSRM_TIMEOUT_MS:-3000}
+      UPSTASH_REDIS_URL: ${UPSTASH_REDIS_URL}
+      REDIS_KEY_PREFIX: ${GEO_REDIS_PREFIX:-geo:}
+    networks:
+      - platform-net
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8084/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
   payment-service:
     build:
       context: ../payment-gateway
@@ -273,6 +302,7 @@ services:
       SVC_FILE_URL: http://file-service:8082
       SVC_CHATBOT_URL: http://ai-chatbot-service:8083
       SVC_SEARCH_URL: http://meilisearch:7700
+      SVC_GEO_URL: http://geo-service:8084
     networks:
       - platform-net
     deploy:

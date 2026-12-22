@@ -14,7 +14,7 @@ switch ($Action) {
     "logs"     { docker compose logs -f --tail=100 }
     "health"   {
         $port = if ($env:GATEWAY_HTTP_PORT) { $env:GATEWAY_HTTP_PORT } else { "8080" }
-        $paths = @("/health","/api/auth/healthz/ready","/api/payments/health","/api/notifications/health","/api/files/health","/api/chat/health","/api/search/health","/api/control-plane/health")
+        $paths = @("/health","/api/auth/healthz/ready","/api/payments/health","/api/notifications/health","/api/files/health","/api/chat/health","/api/search/health","/api/geo/health","/api/control-plane/health")
         foreach ($p in $paths) {
             try {
                 $r = Invoke-WebRequest -UseBasicParsing -Uri "http://localhost:$port$p" -TimeoutSec 5

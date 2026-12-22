@@ -19,7 +19,7 @@
 	# Gateway Health Endpoint
 	handle /health {
 		header Content-Type application/json
-		respond `{"status":"ok","gateway":"caddy","routes":["/api/auth","/api/payments","/api/notifications","/api/files","/api/chat","/api/search","/api/control-plane"]}` 200
+		respond `{"status":"ok","gateway":"caddy","routes":["/api/auth","/api/payments","/api/notifications","/api/files","/api/chat","/api/search","/api/geo","/api/control-plane"]}` 200
 	}
 
 	# 1. Auth Service
@@ -52,7 +52,12 @@
 		reverse_proxy meilisearch:7700
 	}
 
-	# 7. Control Plane ("Mini-Firebase" Admin & Provisioner)
+	# 7. Geo, Routing & Shipping Fee Service (OSRM)
+	handle_path /api/geo/* {
+		reverse_proxy geo-service:8084
+	}
+
+	# 8. Control Plane ("Mini-Firebase" Admin & Provisioner)
 	handle_path /api/control-plane/* {
 		reverse_proxy control-plane:8090
 	}
