@@ -84,7 +84,7 @@ services:
   # --------------------------------------------------------------------------
   auth-service:
     build:
-      context: ../../Auth App
+      context: ../Auth App
       dockerfile: Dockerfile
     container_name: platform-auth
     restart: unless-stopped
