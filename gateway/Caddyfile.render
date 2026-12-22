@@ -5,6 +5,7 @@
 # Caddy automatically binds to Render's injected $PORT (default 8080).
 {
 	auto_https off
+	admin off
 }
 
 :{$PORT:8080} {
