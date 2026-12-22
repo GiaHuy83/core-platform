@@ -1,0 +1,99 @@
+# ============================================================================
+# Core Platform — Caddy API Gateway (Render Cloud Deployment)
+# ============================================================================
+# Set upstream URLs as Render Environment Variables (e.g., https://xxx.onrender.com).
+# Caddy automatically binds to Render's injected $PORT (default 8080).
+{
+	auto_https off
+}
+
+:{$PORT:8080} {
+	# Global Security Headers & CORS
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+		Access-Control-Allow-Origin "*"
+		Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+		Access-Control-Allow-Headers "Authorization, Content-Type, X-API-Key, Idempotency-Key, X-Admin-Token, X-Sandbox-Token"
+	}
+
+	@options method OPTIONS
+	respond @options 204
+
+	# Gateway Health Endpoint
+	handle /health {
+		header Content-Type application/json
+		respond `{"status":"ok","gateway":"caddy","mode":"render","routes":["/api/auth","/api/payments","/api/notifications","/api/files","/api/chat","/api/search","/api/geo","/api/control-plane","/api/studio"]}` 200
+	}
+
+	# 1. Auth Service
+	handle_path /api/auth/* {
+		reverse_proxy {$AUTH_SERVICE_URL:http://localhost:10000} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# 2. Payment Gateway Service
+	handle_path /api/payments/* {
+		reverse_proxy {$PAYMENT_SERVICE_URL:https://payment-gateway-wrapper-pdtc.onrender.com} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# 3. Notification Service
+	handle_path /api/notifications/* {
+		reverse_proxy {$NOTIFICATION_SERVICE_URL:https://notification-service-7m6x.onrender.com} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# 4. File & Media Service
+	handle_path /api/files/* {
+		reverse_proxy {$FILE_SERVICE_URL:http://localhost:8082} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# 5. AI RAG Chatbot Service
+	handle_path /api/chat/* {
+		reverse_proxy {$CHAT_SERVICE_URL:http://localhost:8083} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# 6. Unified Search Service
+	handle_path /api/search/* {
+		reverse_proxy {$SEARCH_SERVICE_URL:http://localhost:8086} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# 7. Geo, Routing & Shipping Fee Service (OSRM)
+	handle_path /api/geo/* {
+		reverse_proxy {$GEO_SERVICE_URL:http://localhost:8084} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# 8. Control Plane ("Mini-Firebase" Admin & Provisioner)
+	handle_path /api/control-plane/* {
+		reverse_proxy {$CONTROL_PLANE_URL:http://localhost:8090} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# 9. Studio Service (Remote MCP + Sandbox + Export)
+	handle_path /api/studio/* {
+		reverse_proxy {$STUDIO_SERVICE_URL:http://localhost:8085} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# Default root returns gateway info
+	handle / {
+		header Content-Type application/json
+		respond `{"service":"core-platform-gateway","status":"ok","health":"/health"}` 200
+	}
+}
