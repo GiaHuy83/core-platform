@@ -1,16 +1,10 @@
-name: Keep-Alive Render Services
+name: Wake-Up Render Services (On-Demand)
 
 on:
-  schedule:
-    # Chạy mỗi 10 phút trong khung 08:00 - 22:59 giờ Việt Nam (01:00 - 15:59 UTC)
-    # Giúp tiết kiệm quota 750 giờ/tháng của Render Free và phút chạy GitHub Actions
-    - cron: '*/10 1-15 * * *'
+  # Scheduled 10-min ping intentionally disabled so Render Free services stay asleep
+  # and never burn the 750 free hours/month quota. Trigger manually before a demo!
   workflow_dispatch:
     inputs:
-      force_ping:
-        description: 'Ping ngay lập tức (bỏ qua công tắc KEEP_ALIVE_ENABLED)'
-        type: boolean
-        default: true
       extra_urls:
         description: 'URL bổ sung (tùy chọn, cách nhau bằng dấu phẩy)'
         type: string
@@ -26,14 +20,8 @@ concurrency:
 
 jobs:
   ping:
-    name: Ping Render Health Endpoints
+    name: Wake Up Render Health Endpoints
     runs-on: ubuntu-latest
-    # Công tắc bật/tắt tự động:
-    # - Khi chạy theo lịch (schedule): CHỈ chạy nếu repo variable KEEP_ALIVE_ENABLED == 'true'
-    # - Khi bấm tay (workflow_dispatch): chạy nếu force_ping == true hoặc KEEP_ALIVE_ENABLED == 'true'
-    if: >-
-      (github.event_name == 'schedule' && vars.KEEP_ALIVE_ENABLED == 'true') ||
-      (github.event_name == 'workflow_dispatch' && (inputs.force_ping == true || vars.KEEP_ALIVE_ENABLED == 'true'))
     timeout-minutes: 3
 
     steps:
